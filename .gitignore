@@ -1,0 +1,24 @@
+# Virtual environment
+.venv_rsss/
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Dataset and generated outputs
+datasets/
+models/
+outputs/
+*.pth
+*.pt
+*.onnx
+
+# IDE and environment files
+.vscode/
+.idea/
+.env
+
+# Jupyter
+.ipynb_checkpoints/
