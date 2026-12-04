@@ -1,0 +1,31 @@
+
+dataset_name: comma10k
+root: datasets/comma10k
+
+image_size: [256, 256]
+expected_size: [1164, 874]
+
+subset_size: 1000
+seed: 42
+
+splits:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+classes:
+  0:
+    name: Road
+    color: [64, 32, 32]
+  1:
+    name: Lane markings
+    color: [255, 0, 0]
+  2:
+    name: Undrivable
+    color: [128, 128, 96]
+  3:
+    name: Movable objects
+    color: [0, 255, 102]
+  4:
+    name: Ego vehicle
+    color: [204, 0, 255]
