@@ -1,0 +1,19 @@
+
+run_name: finetuned_v2
+checkpoint: models/finetuned_v2/best.pth
+output_dir: outputs/evaluation/finetuned_v2
+
+device: cpu
+cpu_threads: 4
+batch_size: 4
+
+visualization:
+  random_samples: 5
+  best_samples: 3
+  worst_samples: 3
+  overlay_alpha: 0.4
+  seed: 42
+
+benchmark:
+  warmup_iterations: 10
+  timed_iterations: 100
