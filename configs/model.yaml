@@ -1,0 +1,10 @@
+
+architecture: mobilenetv2_unet
+
+encoder:
+  name: mobilenet_v2
+  pretrained: true
+  freeze: true
+
+decoder:
+  channels: [128, 64, 32, 16]

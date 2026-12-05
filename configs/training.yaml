@@ -18,3 +18,8 @@ augmentation:
 
 class_weights:
   method: inverse_sqrt_frequency
+
+loss:
+  cross_entropy_weight: 0.5
+  dice_weight: 0.5
+  smooth: 0.000001
