@@ -9,18 +9,13 @@ from torchvision.models import (
     MobileNet_V2_Weights,
 )
 
-from src.dataset_utils import (
-    PROJECT_ROOT,
-    load_config,
-)
-
+from src.dataset_utils import PROJECT_ROOT, load_config
 
 def load_model_config():
     path = PROJECT_ROOT / "configs/model.yaml"
 
     with path.open(encoding="utf-8") as file:
         return yaml.safe_load(file)
-
 
 class MobileNetV2Encoder(nn.Module):
     def __init__(self, pretrained=True, freeze=True):
@@ -44,12 +39,49 @@ class MobileNetV2Encoder(nn.Module):
 
         self.frozen = freeze
 
-        if self.frozen:
+        self.trainable_stages = (
+            0 if freeze else len(self.stages)
+        )
+
+        self.freeze_batchnorm = freeze
+
+        if freeze:
             self.requires_grad_(False)
             self.eval()
 
+    def unfreeze_last_stages(self, count=1):
+        if not 1 <= count <= len(self.stages):
+            raise ValueError("Invalid encoder stage count.")
+
+        self.requires_grad_(False)
+
+        for stage in self.stages[-count:]:
+            stage.requires_grad_(True)
+
+        self.trainable_stages = count
+        self.frozen = False
+        self.freeze_batchnorm = True
+
+        self.train(self.training)
+
     def train(self, mode=True):
-        super().train(False if self.frozen else mode)
+        super().train(
+            False if self.frozen else mode
+        )
+
+        if mode and not self.frozen:
+            frozen_count = (
+                len(self.stages) - self.trainable_stages
+            )
+
+            for stage in self.stages[:frozen_count]:
+                stage.eval()
+
+            if self.freeze_batchnorm:
+                for module in self.modules():
+                    if isinstance(module, nn.BatchNorm2d):
+                        module.eval()
+
         return self
 
     def forward(self, x):
@@ -61,9 +93,10 @@ class MobileNetV2Encoder(nn.Module):
 
         return outputs
 
-
 class DecoderBlock(nn.Module):
-    def __init__(self, in_channels, skip_channels, out_channels):
+    def __init__(
+        self, in_channels, skip_channels, out_channels
+    ):
         super().__init__()
 
         self.conv = nn.Sequential(
@@ -99,7 +132,6 @@ class DecoderBlock(nn.Module):
         x = torch.cat([x, skip], dim=1)
 
         return self.conv(x)
-
 
 class MobileNetV2UNet(nn.Module):
     def __init__(
@@ -145,7 +177,6 @@ class MobileNetV2UNet(nn.Module):
             mode="bilinear",
             align_corners=False,
         )
-
 
 def build_model(pretrained=None):
     config = load_model_config()
