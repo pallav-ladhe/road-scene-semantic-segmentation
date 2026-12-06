@@ -1,0 +1,15 @@
+checkpoint: models/finetuned_v2/best.pth
+
+device: cpu
+cpu_threads: 4
+
+overlay_alpha: 0.4
+
+supported_extensions:
+  - .png
+  - .jpg
+  - .jpeg
+  - .bmp
+  - .webp
+
+output_dir: outputs/inference
