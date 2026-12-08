@@ -13,11 +13,13 @@ from src.dataset_utils import (
     get_palette,
     save_json,
 )
+
 from src.model import build_model
 from src.transforms import load_training_config
 
 
 def load_inference_config():
+
     path = PROJECT_ROOT / "configs/inference.yaml"
 
     with path.open(encoding="utf-8") as file:
@@ -33,15 +35,27 @@ class SegmentationPredictor:
 
         training_config = load_training_config()
 
-        self.device = torch.device(self.config["device"])
-        torch.set_num_threads(self.config["cpu_threads"])
+        self.device = torch.device(
+            self.config["device"]
+        )
+
+        torch.set_num_threads(
+            self.config["cpu_threads"]
+        )
 
         self.image_size = tuple(
             self.dataset_config["image_size"]
         )
 
         self.classes = self.dataset_config["classes"]
-        self.palette = get_palette(self.dataset_config)
+
+        self.palette = get_palette(
+            self.dataset_config
+        )
+
+        self.palette_bgr = np.ascontiguousarray(
+            self.palette[:, ::-1]
+        )
 
         self.alpha = self.config["overlay_alpha"]
 
@@ -82,8 +96,23 @@ class SegmentationPredictor:
     def load_image(self, image_path):
 
         with Image.open(image_path) as image:
+
             image = ImageOps.exif_transpose(image)
+
             return np.array(image.convert("RGB"))
+
+    def validate_image(self, image):
+
+        if (
+            image.ndim != 3
+            or image.shape[2] != 3
+            or image.dtype != np.uint8
+            or image.size == 0
+        ):
+
+            raise ValueError(
+                "Expected a non-empty uint8 color image."
+            )
 
     def preprocess(self, image):
 
@@ -94,26 +123,90 @@ class SegmentationPredictor:
         )
 
         normalized = resized.astype(np.float32) / 255.0
-        normalized = (normalized - self.mean) / self.std
+
+        normalized = (
+            normalized - self.mean
+        ) / self.std
 
         tensor = torch.from_numpy(normalized)
+
         tensor = tensor.permute(2, 0, 1)
+
         tensor = tensor.unsqueeze(0).contiguous()
 
         return tensor.to(self.device)
 
     @torch.inference_mode()
-    def predict(self, image):
+    def predict_mask(self, tensor):
 
-        if (
-            image.ndim != 3
-            or image.shape[2] != 3
-            or image.dtype != np.uint8
-            or image.size == 0
-        ):
-            raise ValueError(
-                "Expected a non-empty uint8 RGB image."
-            )
+        logits = self.model(tensor)
+
+        mask = logits.argmax(dim=1)
+
+        return (
+            mask.squeeze(0)
+            .cpu()
+            .numpy()
+            .astype(np.uint8)
+        )
+
+    def calculate_distribution(self, mask):
+
+        counts = np.bincount(
+            mask.ravel(),
+            minlength=len(self.classes),
+        )
+
+        return {
+            self.classes[i]["name"]: {
+                "pixels": int(count),
+                "percentage": round(
+                    count / mask.size * 100,
+                    4,
+                ),
+            }
+
+            for i, count in enumerate(counts)
+        }
+
+    def create_color_mask(
+        self,
+        mask,
+        width,
+        height,
+        palette=None,
+    ):
+
+        if palette is None:
+            palette = self.palette
+
+        color_mask = palette[mask]
+
+        return cv2.resize(
+            color_mask,
+            (width, height),
+            interpolation=cv2.INTER_NEAREST,
+        )
+
+    def create_overlay(self, image, color_mask):
+
+        return cv2.addWeighted(
+            image,
+            1.0 - self.alpha,
+            color_mask,
+            self.alpha,
+            0,
+        )
+
+    @torch.inference_mode()
+    def predict(
+        self,
+        image,
+        include_statistics=True,
+        include_overlay=True,
+    ):
+
+        self.validate_image(image)
 
         start = time.perf_counter()
 
@@ -123,71 +216,147 @@ class SegmentationPredictor:
 
         preprocess_end = time.perf_counter()
 
-        logits = self.model(tensor)
+        small_mask = self.predict_mask(tensor)
 
         inference_end = time.perf_counter()
 
-        mask = logits.argmax(dim=1)
-        mask = mask.squeeze(0).cpu().numpy()
-        mask = mask.astype(np.uint8)
-
         mask = cv2.resize(
-            mask,
+            small_mask,
             (width, height),
             interpolation=cv2.INTER_NEAREST,
         )
 
-        color_mask = self.palette[mask]
-
-        overlay = cv2.addWeighted(
-            image,
-            1.0 - self.alpha,
-            color_mask,
-            self.alpha,
-            0,
+        color_mask = self.create_color_mask(
+            small_mask,
+            width,
+            height,
         )
 
-        counts = np.bincount(
-            mask.ravel(),
-            minlength=len(self.classes),
-        )
-
-        class_distribution = {
-            self.classes[i]["name"]: {
-                "pixels": int(count),
-                "percentage": round(
-                    count / mask.size * 100, 4
-                ),
-            }
-            for i, count in enumerate(counts)
+        result = {
+            "mask": mask,
+            "color_mask": color_mask,
         }
+
+        if include_overlay:
+
+            result["overlay"] = self.create_overlay(
+                image,
+                color_mask,
+            )
+
+        if include_statistics:
+
+            result["class_distribution"] = (
+                self.calculate_distribution(mask)
+            )
 
         end = time.perf_counter()
 
-        return {
-            "mask": mask,
-            "color_mask": color_mask,
-            "overlay": overlay,
-            "class_distribution": class_distribution,
-            "timing": {
-                "preprocess_ms": round(
-                    (preprocess_end - start) * 1000, 4
-                ),
-                "inference_ms": round(
-                    (inference_end - preprocess_end) * 1000, 4
-                ),
-                "postprocess_ms": round(
-                    (end - inference_end) * 1000, 4
-                ),
-                "total_ms": round(
-                    (end - start) * 1000, 4
-                ),
-            },
+        result["timing"] = {
+            "preprocess_ms": round(
+                (preprocess_end - start) * 1000, 4
+            ),
+            "inference_ms": round(
+                (inference_end - preprocess_end) * 1000, 4
+            ),
+            "postprocess_ms": round(
+                (end - inference_end) * 1000, 4
+            ),
+            "total_ms": round(
+                (end - start) * 1000, 4
+            ),
         }
+
+        return result
+
+    @torch.inference_mode()
+    def predict_video_frame(
+        self,
+        frame,
+        mode="overlay",
+    ):
+
+        self.validate_image(frame)
+
+        if mode not in (
+            "overlay",
+            "mask",
+            "side_by_side",
+        ):
+
+            raise ValueError(
+                f"Unsupported mode: {mode}"
+            )
+
+        start = time.perf_counter()
+
+        height, width = frame.shape[:2]
+
+        rgb = cv2.cvtColor(
+            frame,
+            cv2.COLOR_BGR2RGB,
+        )
+
+        tensor = self.preprocess(rgb)
+
+        preprocess_end = time.perf_counter()
+
+        small_mask = self.predict_mask(tensor)
+
+        inference_end = time.perf_counter()
+
+        color_mask = self.create_color_mask(
+            small_mask,
+            width,
+            height,
+            palette=self.palette_bgr,
+        )
+
+        if mode == "mask":
+
+            output = color_mask
+
+        else:
+
+            overlay = self.create_overlay(
+                frame,
+                color_mask,
+            )
+
+            if mode == "overlay":
+
+                output = overlay
+
+            else:
+
+                output = np.concatenate(
+                    (frame, overlay),
+                    axis=1,
+                )
+
+        end = time.perf_counter()
+
+        timing = {
+            "preprocess_ms": round(
+                (preprocess_end - start) * 1000, 4
+            ),
+            "inference_ms": round(
+                (inference_end - preprocess_end) * 1000, 4
+            ),
+            "postprocess_ms": round(
+                (end - inference_end) * 1000, 4
+            ),
+            "total_ms": round(
+                (end - start) * 1000, 4
+            ),
+        }
+
+        return output, timing
 
     def predict_file(self, image_path):
 
         image = self.load_image(image_path)
+
         result = self.predict(image)
 
         result["original"] = image
@@ -197,11 +366,20 @@ class SegmentationPredictor:
 
 def save_prediction(result, output_dir):
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
-    for name in ("original", "mask", "color_mask", "overlay"):
+    for name in (
+        "original",
+        "mask",
+        "color_mask",
+        "overlay",
+    ):
 
         if name in result:
+
             Image.fromarray(result[name]).save(
                 output_dir / f"{name}.png"
             )

@@ -9,8 +9,12 @@ from src.video_inference import VideoSegmenter
 
 from app.utils import (
     MAX_VIDEO_FRAMES,
+    MAX_VIDEO_PIXELS,
     validate_upload,
     upload_key,
+    clear_state,
+    sync_state,
+    create_progress_callback,
     render_report_download,
 )
 
@@ -42,9 +46,13 @@ def run_video_segmentation(
         directory = Path(directory)
 
         input_path = directory / f"input{suffix}"
-        output_path = directory / "segmented.mp4"
+
+        output_filename = f"segmented_{mode}.mp4"
+
+        output_path = directory / output_filename
 
         with input_path.open("wb") as file:
+
             file.write(uploaded.getbuffer())
 
         segmenter = VideoSegmenter(predictor)
@@ -54,6 +62,7 @@ def run_video_segmentation(
         try:
 
             if not capture.isOpened():
+
                 raise ValueError("Unable to open video.")
 
             metadata = segmenter.get_metadata(capture)
@@ -62,11 +71,14 @@ def run_video_segmentation(
 
             capture.release()
 
-        if metadata["width"] * metadata["height"] > 1920 * 1080:
+        if (
+            metadata["width"] * metadata["height"]
+            > MAX_VIDEO_PIXELS
+        ):
 
             raise ValueError(
-                "Video resolution exceeds the "
-                "supported pixel limit of 1920 × 1080."
+                "Video resolution exceeds the supported "
+                "pixel limit of 1920 × 1080."
             )
 
         with lock:
@@ -82,12 +94,38 @@ def run_video_segmentation(
         video_bytes = output_path.read_bytes()
 
         report["input_video"] = uploaded.name
-        report["output_video"] = "segmented.mp4"
+
+        report["output_video"] = output_filename
 
         return {
             "video": video_bytes,
             "report": report,
         }
+
+
+def render_video_downloads(result, mode):
+
+    columns = st.columns(2)
+
+    with columns[0]:
+
+        st.download_button(
+            label="Download Segmented Video",
+            data=result["video"],
+            file_name=f"segmented_{mode}.mp4",
+            mime="video/mp4",
+            key=f"download_video_{mode}",
+            on_click="ignore",
+            width="stretch",
+        )
+
+    with columns[1]:
+
+        render_report_download(
+            result["report"],
+            f"video_segmentation_report_{mode}.json",
+            f"download_video_report_{mode}",
+        )
 
 
 def render_video_page(predictor, lock):
@@ -102,10 +140,16 @@ def render_video_page(predictor, lock):
 
     if uploaded is None:
 
-        st.session_state.pop("video_result", None)
-        st.session_state.pop("video_key", None)
+        clear_state(
+            st.session_state,
+            "video_key",
+            "video_settings",
+            "video_result",
+        )
 
-        st.info("Upload a video to begin segmentation.")
+        st.info(
+            "Upload a video to begin segmentation."
+        )
 
         return
 
@@ -115,16 +159,26 @@ def render_video_page(predictor, lock):
 
     except ValueError as error:
 
+        clear_state(
+            st.session_state,
+            "video_key",
+            "video_settings",
+            "video_result",
+        )
+
         st.error(str(error))
 
         return
 
     key = upload_key(uploaded)
 
-    if st.session_state.get("video_key") != key:
-
-        st.session_state.pop("video_result", None)
-        st.session_state["video_key"] = key
+    sync_state(
+        st.session_state,
+        "video_key",
+        key,
+        "video_result",
+        "video_settings",
+    )
 
     st.caption(
         f"{uploaded.name} | "
@@ -148,10 +202,12 @@ def render_video_page(predictor, lock):
 
     settings = (key, mode, max_frames)
 
-    if st.session_state.get("video_settings") != settings:
-
-        st.session_state.pop("video_result", None)
-        st.session_state["video_settings"] = settings
+    sync_state(
+        st.session_state,
+        "video_settings",
+        settings,
+        "video_result",
+    )
 
     st.caption(
         "Video processing is performed offline on CPU. "
@@ -161,10 +217,13 @@ def render_video_page(predictor, lock):
     if st.button(
         "Run Video Segmentation",
         type="primary",
-        use_container_width=True,
+        width="stretch",
     ):
 
-        st.session_state.pop("video_result", None)
+        clear_state(
+            st.session_state,
+            "video_result",
+        )
 
         progress = st.progress(
             0,
@@ -175,7 +234,10 @@ def render_video_page(predictor, lock):
 
             if total:
 
-                fraction = min(processed / total, 1.0)
+                fraction = min(
+                    processed / total,
+                    1.0,
+                )
 
                 progress.progress(
                     fraction,
@@ -189,6 +251,10 @@ def render_video_page(predictor, lock):
                     text=f"Processed {processed} frames",
                 )
 
+        progress_callback = create_progress_callback(
+            update_progress
+        )
+
         try:
 
             result = run_video_segmentation(
@@ -197,7 +263,7 @@ def render_video_page(predictor, lock):
                 lock=lock,
                 mode=mode,
                 max_frames=max_frames,
-                progress_callback=update_progress,
+                progress_callback=progress_callback,
             )
 
             st.session_state["video_result"] = result
@@ -211,14 +277,18 @@ def render_video_page(predictor, lock):
 
             progress.empty()
 
-            st.error(f"Video segmentation failed: {error}")
+            st.error(
+                f"Video segmentation failed: {error}"
+            )
 
     result = st.session_state.get("video_result")
 
     if result is None:
+
         return
 
     report = result["report"]
+
     metadata = report["output_metadata"]
 
     if report["status"] == "COMPLETED":
@@ -228,7 +298,8 @@ def render_video_page(predictor, lock):
     else:
 
         st.warning(
-            "Video processing completed with a frame-count warning."
+            "Video processing completed with "
+            "a frame-count warning."
         )
 
     st.subheader("Segmentation Result")
@@ -288,26 +359,12 @@ def render_video_page(predictor, lock):
 
     with st.expander("Detailed Timing Statistics"):
 
-        timing = report["mean_prediction_timing"]
-
-        for name, value in timing.items():
+        for name, value in report[
+            "mean_prediction_timing"
+        ].items():
 
             st.write(f"{name}: {value:.2f} ms")
 
     st.subheader("Download Results")
 
-    st.download_button(
-        label="Download Segmented Video",
-        data=result["video"],
-        file_name=f"segmented_{mode}.mp4",
-        mime="video/mp4",
-        key="download_video",
-        on_click="ignore",
-        use_container_width=True,
-    )
-
-    render_report_download(
-        report,
-        "video_segmentation_report.json",
-        "download_video_report",
-    )
+    render_video_downloads(result, mode)

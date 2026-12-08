@@ -2,8 +2,8 @@ import pandas as pd
 import streamlit as st
 
 from app.utils import (
-    decode_image,
-    upload_key,
+    clear_state,
+    get_decoded_image,
     render_image_download,
     render_report_download,
 )
@@ -21,25 +21,34 @@ def render_image_page(predictor, lock):
 
     if uploaded is None:
 
-        st.session_state.pop("image_result", None)
-        st.session_state.pop("image_key", None)
+        clear_state(
+            st.session_state,
+            "image_key",
+            "decoded_image",
+            "image_result",
+        )
 
-        st.info("Upload an image to begin segmentation.")
+        st.info(
+            "Upload an image to begin segmentation."
+        )
 
         return
 
-    key = upload_key(uploaded)
-
-    if st.session_state.get("image_key") != key:
-
-        st.session_state.pop("image_result", None)
-        st.session_state["image_key"] = key
-
     try:
 
-        image = decode_image(uploaded)
+        image = get_decoded_image(
+            uploaded,
+            st.session_state,
+        )
 
     except Exception as error:
+
+        clear_state(
+            st.session_state,
+            "image_key",
+            "decoded_image",
+            "image_result",
+        )
 
         st.error(f"Unable to load image: {error}")
 
@@ -48,23 +57,26 @@ def render_image_page(predictor, lock):
     height, width = image.shape[:2]
 
     st.caption(
-        f"{uploaded.name} | "
-        f"{width} × {height} pixels"
+        f"{uploaded.name} | {width} × {height} pixels"
     )
 
     if st.button(
         "Run Image Segmentation",
         type="primary",
-        use_container_width=True,
+        width="stretch",
     ):
 
-        st.session_state.pop("image_result", None)
+        clear_state(
+            st.session_state,
+            "image_result",
+        )
 
         try:
 
             with st.spinner("Segmenting image..."):
 
                 with lock:
+
                     result = predictor.predict(image)
 
                 st.session_state["image_result"] = result
@@ -80,7 +92,7 @@ def render_image_page(predictor, lock):
         st.image(
             image,
             caption="Original Image",
-            use_container_width=True,
+            width="stretch",
         )
 
         return
@@ -94,7 +106,7 @@ def render_image_page(predictor, lock):
         st.image(
             image,
             caption="Original Image",
-            use_container_width=True,
+            width="stretch",
         )
 
     with columns[1]:
@@ -102,7 +114,7 @@ def render_image_page(predictor, lock):
         st.image(
             result["color_mask"],
             caption="Segmentation Mask",
-            use_container_width=True,
+            width="stretch",
         )
 
     with columns[2]:
@@ -110,7 +122,7 @@ def render_image_page(predictor, lock):
         st.image(
             result["overlay"],
             caption="Segmentation Overlay",
-            use_container_width=True,
+            width="stretch",
         )
 
     timing = result["timing"]
@@ -141,17 +153,16 @@ def render_image_page(predictor, lock):
 
     st.subheader("Predicted Class Distribution")
 
-    rows = []
-
-    for name, values in result[
-        "class_distribution"
-    ].items():
-
-        rows.append({
+    rows = [
+        {
             "Class": name,
             "Pixels": values["pixels"],
             "Percentage": values["percentage"],
-        })
+        }
+
+        for name, values
+        in result["class_distribution"].items()
+    ]
 
     dataframe = pd.DataFrame(rows)
 
@@ -162,7 +173,7 @@ def render_image_page(predictor, lock):
         st.dataframe(
             dataframe,
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
 
     with right:

@@ -1,0 +1,19 @@
+benchmark:
+  warmup_iterations: 5
+  image_iterations: 30
+  image_samples: 5
+
+  cpu_threads:
+    - 1
+    - 2
+    - 4
+
+  video_path: datasets/video_samples/road_test.mp4
+  video_max_frames: 120
+
+  video_modes:
+    - overlay
+    - mask
+    - side_by_side
+
+  output_dir: outputs/optimization

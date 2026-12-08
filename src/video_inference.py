@@ -4,10 +4,13 @@ import math
 from pathlib import Path
 
 import cv2
-import numpy as np
 import yaml
 
-from src.dataset_utils import PROJECT_ROOT, save_json
+from src.dataset_utils import (
+    PROJECT_ROOT,
+    save_json,
+)
+
 from src.inference import SegmentationPredictor
 
 
@@ -33,9 +36,17 @@ class VideoSegmenter:
 
     def get_metadata(self, capture):
 
-        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        fps = float(capture.get(cv2.CAP_PROP_FPS))
+        width = int(
+            capture.get(cv2.CAP_PROP_FRAME_WIDTH)
+        )
+
+        height = int(
+            capture.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        )
+
+        fps = float(
+            capture.get(cv2.CAP_PROP_FPS)
+        )
 
         frame_count = int(
             capture.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -64,33 +75,15 @@ class VideoSegmenter:
     def process_frame(self, frame, mode="overlay"):
 
         if mode not in self.config["supported_modes"]:
-            raise ValueError(f"Unsupported mode: {mode}")
 
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-        result = self.predictor.predict(rgb)
-
-        if mode == "overlay":
-
-            output = result["overlay"]
-
-        elif mode == "mask":
-
-            output = result["color_mask"]
-
-        else:
-
-            output = np.concatenate(
-                (rgb, result["overlay"]),
-                axis=1,
+            raise ValueError(
+                f"Unsupported mode: {mode}"
             )
 
-        output = cv2.cvtColor(
-            output,
-            cv2.COLOR_RGB2BGR,
+        return self.predictor.predict_video_frame(
+            frame,
+            mode,
         )
-
-        return output, result["timing"]
 
     def process_video(
         self,
@@ -112,17 +105,22 @@ class VideoSegmenter:
         if not input_path.is_file():
             raise FileNotFoundError(input_path)
 
-        if input_path.suffix.lower() not in self.config[
-            "supported_extensions"
-        ]:
+        if (
+            input_path.suffix.lower()
+            not in self.config["supported_extensions"]
+        ):
+
             raise ValueError("Unsupported video format.")
 
-        if output_path.suffix.lower() != self.config[
-            "output_extension"
-        ]:
+        if (
+            output_path.suffix.lower()
+            != self.config["output_extension"]
+        ):
+
             raise ValueError("Output must be an MP4 file.")
 
         if input_path.resolve() == output_path.resolve():
+
             raise ValueError(
                 "Input and output paths must be different."
             )
@@ -143,8 +141,8 @@ class VideoSegmenter:
             raise FileExistsError(temporary_path)
 
         capture = cv2.VideoCapture(str(input_path))
-        writer = None
 
+        writer = None
         processed = 0
         completed = False
 
@@ -175,11 +173,14 @@ class VideoSegmenter:
             output_height = height
 
             if output_width % 2 or output_height % 2:
+
                 raise ValueError(
                     "MP4 output requires even frame dimensions."
                 )
 
-            total_frames = metadata["frame_count"] or None
+            total_frames = (
+                metadata["frame_count"] or None
+            )
 
             if max_frames is not None:
 
@@ -201,6 +202,7 @@ class VideoSegmenter:
             )
 
             if not writer.isOpened():
+
                 raise RuntimeError(
                     "Unable to initialize video writer."
                 )
@@ -213,6 +215,7 @@ class VideoSegmenter:
                     max_frames is not None
                     and processed >= max_frames
                 ):
+
                     break
 
                 success, frame = capture.read()
@@ -221,6 +224,7 @@ class VideoSegmenter:
                     break
 
                 if frame.shape[:2] != (height, width):
+
                     raise ValueError(
                         "Unexpected frame dimensions."
                     )
@@ -245,7 +249,10 @@ class VideoSegmenter:
                     )
 
             if processed == 0:
-                raise RuntimeError("No frames were processed.")
+
+                raise RuntimeError(
+                    "No frames were processed."
+                )
 
             writer.release()
             writer = None
@@ -269,7 +276,11 @@ class VideoSegmenter:
         expected_frames = metadata["frame_count"]
 
         if expected_frames > 0 and max_frames is not None:
-            expected_frames = min(expected_frames, max_frames)
+
+            expected_frames = min(
+                expected_frames,
+                max_frames,
+            )
 
         status = (
             "COMPLETED_WITH_WARNING"
@@ -292,17 +303,20 @@ class VideoSegmenter:
                 "fps": fps,
                 "frame_count": processed,
                 "duration_seconds": round(
-                    processed / fps, 4
+                    processed / fps,
+                    4,
                 ),
             },
             "max_frames": max_frames,
             "processed_frames": processed,
             "processing_seconds": round(elapsed, 4),
             "processing_fps": round(
-                processed / elapsed, 4
+                processed / elapsed,
+                4,
             ),
             "mean_frame_latency_ms": round(
-                elapsed / processed * 1000, 4
+                elapsed / processed * 1000,
+                4,
             ),
             "mean_prediction_timing": {
                 key: round(value / processed, 4)
